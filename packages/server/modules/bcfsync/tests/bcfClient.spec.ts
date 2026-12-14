@@ -212,7 +212,7 @@ describe('BCF sync client', () => {
       const client = await registerClient({
         info,
         redirectUri: 'https://x/cb',
-        clientName: 'xSpeckle',
+        clientName: 'Converge Hub',
         fetchFn
       })
       expect(client).to.deep.equal({ clientId: 'cid', clientSecret: 'sec' })

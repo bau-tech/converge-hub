@@ -46,7 +46,7 @@ export const updateServerMixpanelProfileFactory =
     const properties = {
       URL: hostname,
       Company: serverInfo.company || null,
-      $name: serverInfo.name || 'xSpeckle',
+      $name: serverInfo.name || 'Converge Hub',
       $email: serverInfo.adminContact || null,
       Description: serverInfo.description || null,
       Version: serverInfo.version || null,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and runs xspeckle-server on this machine with Docker Compose.
+# Builds and runs Converge Hub on this machine with Docker Compose.
 #
 #   ./install.sh                 build the images, write .env if missing, start
 #   ./install.sh start|stop      start or stop the services (data is kept)
@@ -131,7 +131,7 @@ cmd_install() {
   compose up -d "${SERVICES[@]}"
 
   if wait_until_ready; then
-    say "xspeckle-server is running at $(env_value SPECKLE_URL)"
+    say "Converge Hub is running at $(env_value SPECKLE_URL)"
     cat <<EOF
 Open that address and register: the first account becomes the server administrator.
 

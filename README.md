@@ -1,4 +1,4 @@
-# xspeckle-server
+# Converge Hub
 
 **This is a fork of [Speckle Server](https://github.com/specklesystems/speckle-server)**, maintained independently by [bau-tech](https://github.com/bau-tech). It is not affiliated with, endorsed by or supported by Speckle (AEC Systems Ltd.). For the original project, its documentation and its community, go to the upstream repository.
 
@@ -26,8 +26,8 @@ No Docker images are published for this fork; `install.sh` builds them on your m
 You need a Linux machine with [Docker Engine](https://docs.docker.com/engine/install/) and its Compose plugin (2.24 or newer), about 8 GB of memory and 30 GB of free disk.
 
 ```bash
-git clone https://github.com/bau-tech/xspeckle-server.git
-cd xspeckle-server
+git clone https://github.com/bau-tech/converge-hub.git
+cd converge-hub
 ./install.sh
 ```
 

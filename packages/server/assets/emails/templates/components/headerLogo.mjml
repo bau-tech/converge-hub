@@ -3,7 +3,7 @@
     <mj-image
       width="40px"
       src="<%- params.serverInfo.canonicalUrl -%>/static/speckle-email-logo.png?v=2"
-      alt="xSpeckle"
+      alt="Converge Hub"
     />
   </mj-column>
 </mj-section>

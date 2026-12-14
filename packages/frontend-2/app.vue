@@ -18,7 +18,7 @@ const { isDarkTheme } = useTheme()
 
 useHead({
   // Title suffix
-  titleTemplate: (titleChunk) => (titleChunk ? `${titleChunk} | xSpeckle` : 'xSpeckle'),
+  titleTemplate: (titleChunk) => (titleChunk ? `${titleChunk} | Converge Hub` : 'Converge Hub'),
   htmlAttrs: {
     class: computed(() => (isDarkTheme.value ? `dark` : ``)),
     lang: 'en'

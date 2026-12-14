@@ -70,7 +70,7 @@ const props = withDefaults(
   }>(),
   {
     dialogMode: false,
-    title: 'xSpeckle login'
+    title: 'Converge Hub login'
   }
 )
 

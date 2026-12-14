@@ -95,7 +95,7 @@ export const startBcfConnectionFactory =
         (await registerClient({
           info,
           redirectUri,
-          clientName: 'xSpeckle',
+          clientName: 'Converge Hub',
           fetchFn: deps.fetchFn
         }))
     const { verifier, challenge } = generatePkce()
