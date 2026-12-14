@@ -13,6 +13,7 @@ import traceback
 from os import getenv
 from time import monotonic
 
+from ifc_data import add_ifc_data
 from speckleifc.ifc_geometry_processing import open_ifc
 from speckleifc.importer import ImportJob
 from specklepy.core.api.client import SpeckleClient
@@ -54,6 +55,13 @@ def open_and_convert_file(
     data = ImportJob(ifc_file, LogProgress()).convert()  # type: ignore[arg-type]
 
     print(f"File conversion complete after {(time.time() - start) * 1000}ms")
+
+    try:
+        count = add_ifc_data(data, ifc_file)
+        print(f"Added materials and classifications to {count} elements")
+    except Exception:
+        # extra data only: the model is still worth importing without it
+        print(f"Adding materials and classifications failed:\n{traceback.format_exc()}")
 
     start = time.time()
     remote_transport = ServerTransport(project_id, account=client.account)
