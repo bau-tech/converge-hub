@@ -358,7 +358,7 @@ export const useFileImportBaseSettings = () => {
   const isNextGenFileImporterEnabled = useIsNextGenFileImporterEnabled()
   const isRhinoFileImportEnabled = useIsRhinoFileImporterEnabled()
 
-  const legacyFileImportService = '.ifc,.ifczip,.obj,.stl,.rvt,.skp,.3dm'
+  const legacyFileImportService = '.ifc,.ifczip,.obj,.stl,.rvt,.skp,.3dm,.nwc,.nwd,.nwf'
   const nextGenBackgroundJobs = `.ifc,${
     isRhinoFileImportEnabled.value
       ? [...rhinoImporterSupportedFileExtensions]

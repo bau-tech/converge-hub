@@ -33,6 +33,33 @@ RUN git init -q . \
 RUN dotnet publish src/RvtIO.Cli/RvtIO.Cli.csproj -c Release -f net8.0 -o /out \
     && test -f /out/RvtIO.Cli.dll
 
+# Builds NwcIO (github.com/IOExtend/NwcIO, MIT), the .NET command line tool
+# src/nwc/import_file.py runs to read Navisworks .nwc/.nwd/.nwf files without
+# Navisworks. Pinned to a commit (tag v0.21.0), published for net8.0. Its
+# global.json names an exact SDK feature band; we build with whichever .NET 10
+# SDK the base image has, so it is dropped. Same shape as rvtio-build-stage.
+FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS nwcio-build-stage
+WORKDIR /build
+
+# hadolint ignore=DL3008
+RUN apt-get update -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y \
+     --no-install-recommends \
+     ca-certificates \
+     git \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG NWCIO_GIT_URL=https://github.com/IOExtend/NwcIO.git
+ARG NWCIO_REVISION=421d248c1b3a3079d2a93604f07df0b0c8ee5155
+RUN git init -q . \
+    && git remote add origin ${NWCIO_GIT_URL} \
+    && git fetch -q --depth 1 origin ${NWCIO_REVISION} \
+    && git checkout -q FETCH_HEAD \
+    && rm -f global.json
+RUN dotnet publish src/NwcIO.Cli/NwcIO.Cli.csproj -c Release -f net8.0 -o /out \
+    && test -f /out/NwcIO.Cli.dll
+
 FROM mcr.microsoft.com/dotnet/runtime:8.0-noble AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -102,6 +129,10 @@ ENV DOTNET_BINARY_PATH=${DOTNET_BINARY_PATH}
 # RvtIO, published in rvtio-build-stage above; run by src/rvt/import_file.py
 COPY --link --from=rvtio-build-stage /out packages/fileimport-service/src/rvt/rvtio
 ENV RVTIO_DLL_PATH='/speckle-server/packages/fileimport-service/src/rvt/rvtio/RvtIO.Cli.dll'
+
+# NwcIO, published in nwcio-build-stage above; run by src/nwc/import_file.py
+COPY --link --from=nwcio-build-stage /out packages/fileimport-service/src/nwc/nwcio
+ENV NWCIO_DLL_PATH='/speckle-server/packages/fileimport-service/src/nwc/nwcio/NwcIO.Cli.dll'
 
 COPY --link --from=dotnet-build-stage /app/output packages/fileimport-service/src/ifc-dotnet
 ENV IFC_DOTNET_DLL_PATH='/speckle-server/packages/fileimport-service/src/ifc-dotnet/ifc-converter.dll'

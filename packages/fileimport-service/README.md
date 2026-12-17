@@ -38,6 +38,15 @@ Two older IFC importers are still in the image and are used only when the file n
 - Environment: `RVTIO_DLL_PATH` (set in the image), `RVTIO_TIMEOUT_SECONDS` (default 1500). The tool runs with workstation GC (`DOTNET_gcServer=0`): its own default, server GC with a 1 GB gen0 budget, is too hungry for this service.
 - `rvt-rs-patches/` is left over from the earlier rvt-rs based importer (which drew every beam as a box) and is no longer used.
 
+### Navisworks importer (experimental)
+
+`src/nwc/import_file.py` reads Navisworks `.nwc`, `.nwd` and `.nwf` files with [NwcIO](https://github.com/IOExtend/NwcIO) (MIT, clean-room, no Navisworks needed), built from a pinned commit in the Dockerfile (`nwcio-build-stage`, `NWCIO_REVISION`, the v0.21.0 tag) and run as a subprocess.
+
+- NwcIO writes an IFC4 model (every mesh a tessellated `IfcBuildingElementProxy`: Navisworks keeps no IFC classes) and a JSON dump of the scene tree. NwcIO's IFC carries only mesh statistics as properties, so the importer copies the scene tree's real properties (an exported IFC model's property sets, Revit parameters, ...) from the mesh's node and its ancestors onto the IFC products, grouped by property class, plus the node path (`Navisworks / Path`). `speckleifc`, the importer `.ifc` uploads use, then makes Speckle objects of it.
+- The file's info, mesh/material counts and XRefs are added as an `Objects.Data.NavisworksFile` object.
+- Not every file reads: NwcIO fails with a "not a valid Navisworks container" error on some (in our samples one MEP `.nwc` and one `.nwd`); the import then fails with NwcIO's message. Federated `.nwf` files that point at other models need those models next to them, which an upload doesn't provide.
+- The upload is an extension-less temp file, so the dispatcher passes the type in `NWC_FILE_TYPE`. Environment: `NWCIO_DLL_PATH` (set in the image), `NWCIO_TIMEOUT_SECONDS` (default 1500).
+
 ### SKP importer
 
 `src/skp/import_file.py` reads SketchUp `.skp` files with [OpenSKP](https://github.com/iamahsanmehmood/openskp) (MIT, clean-room, no SketchUp or Trimble SDK), straight into Speckle objects — no IFC in between, which would only flatten the component instancing and turn every loose edge into its own object. The layout follows Speckle's own SketchUp connector: a collection per tag, each placed component/group an `InstanceProxy` whose definition is meshed once (one mesh per material) and listed in `instanceDefinitionProxies`, materials in `renderMaterialProxies`, loose edges as polylines, attribute dictionaries (dynamic components) as instance properties. OpenSKP reads SketchUp 2013–2018, 2020, 2021 and 2025 files; V3/V4/V6 and 2019 files currently fail to parse (OpenSKP issue #284).

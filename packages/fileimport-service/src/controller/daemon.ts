@@ -284,6 +284,33 @@ async function doTask(
         TIME_LIMIT,
         TMP_RESULTS_PATH
       )
+    } else if (['nwc', 'nwd', 'nwf'].includes(info.fileType.toLowerCase())) {
+      // Navisworks: NwcIO reads the file, src/nwc/import_file.py merges its
+      // properties into the IFC it writes and runs speckleifc on it. The
+      // upload is a temp file without extension, so the type goes in the env.
+      await runProcessWithTimeout(
+        taskLogger,
+        process.env['PYTHON_BINARY_PATH'] || 'python3',
+        [
+          '-u',
+          './src/nwc/import_file.py',
+          TMP_FILE_PATH,
+          TMP_RESULTS_PATH,
+          info.userId,
+          info.streamId,
+          info.branchName,
+          `File upload: ${info.fileName}`,
+          info.id,
+          existingBranch?.id || '',
+          regionName
+        ],
+        {
+          USER_TOKEN: tempUserToken,
+          NWC_FILE_TYPE: info.fileType.toLowerCase()
+        },
+        TIME_LIMIT,
+        TMP_RESULTS_PATH
+      )
     } else if (info.fileType.toLowerCase() === 'skp') {
       await runProcessWithTimeout(
         taskLogger,
