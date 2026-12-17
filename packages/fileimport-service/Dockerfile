@@ -5,14 +5,14 @@ WORKDIR /app
 COPY packages/fileimport-service/src/ifc-dotnet .
 RUN dotnet publish ifc-converter.csproj -c Release -o output/
 
-# Builds the `rvt` Python wheel (github.com/DrunkOnJava/rvt-rs, Apache-2.0,
-# clean-room Revit reader, no Autodesk software involved) used by
-# src/rvt/import_file.py. Built from a pinned upstream commit rather than
-# installed from PyPI: our patches below (Revit 2025 beam axes, saved
-# display meshes from Python) are not in a release, and upstream main moves
-# well ahead of its releases. Only the wheel reaches the runtime image. Same
-# OS as the runtime stage.
-FROM ubuntu:24.04 AS rvt-build-stage
+# Builds RvtIO (github.com/IOExtend/RvtIO, MIT), the .NET command line tool
+# src/rvt/import_file.py runs to read .rvt files without Revit and export
+# them to IFC4. Built from a pinned upstream commit (tag v0.9.0) instead of
+# downloading its release zip, so what runs is what the pinned source builds.
+# RvtIO's global.json asks for the .NET 10 SDK; the CLI also targets net8.0,
+# which is what the runtime stage below has, so that is the one published.
+# Only the published output reaches the runtime image.
+FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS rvtio-build-stage
 WORKDIR /build
 
 # hadolint ignore=DL3008
@@ -20,38 +20,18 @@ RUN apt-get update -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y \
      --no-install-recommends \
      ca-certificates \
-     curl \
      git \
-     gcc \
-     libc6-dev \
-     python3 \
-     python3-pip \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-ARG RUST_TOOLCHAIN=1.98.1
-ARG MATURIN_VERSION=1.15.0
-ENV PATH=/root/.cargo/bin:${PATH}
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain ${RUST_TOOLCHAIN} \
-    && pip install --break-system-packages --no-cache-dir maturin==${MATURIN_VERSION}
-
-# rvt-rs main as of 2026-10-21 (after v0.6.1, the latest release: gable, hip
-# and slope-arrow roofs as their planes and Revit 2025 roof slopes, MEP
-# ports placed at their connector ends, masses written as their Export to
-# IFC As entity, experimental releases flagged in the diagnostics). Was
-# 6209fbf4d2 (2026-10-20).
-ARG RVT_RS_GIT_URL=https://github.com/DrunkOnJava/rvt-rs.git
-ARG RVT_RS_REVISION=b6086d41b9758fd9b92f42f0a47b8345b9c58056
-RUN git clone --filter=blob:none ${RVT_RS_GIT_URL} . \
-    && git checkout ${RVT_RS_REVISION}
-# Our own small patches on top of that commit (see each patch for why);
-# `git apply` fails the build if one no longer applies after a bump.
-COPY packages/fileimport-service/src/rvt/rvt-rs-patches /rvt-rs-patches
-RUN git apply --verbose /rvt-rs-patches/*.patch
-# The build is memory hungry and small hosts running this can be tight on RAM
-ARG CARGO_BUILD_JOBS=2
-RUN CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS} maturin build --release --out /wheels
+ARG RVTIO_GIT_URL=https://github.com/IOExtend/RvtIO.git
+ARG RVTIO_REVISION=a713dbd9eefaefc68643c075d744333758d049cb
+RUN git init -q . \
+    && git remote add origin ${RVTIO_GIT_URL} \
+    && git fetch -q --depth 1 origin ${RVTIO_REVISION} \
+    && git checkout -q FETCH_HEAD
+RUN dotnet publish src/RvtIO.Cli/RvtIO.Cli.csproj -c Release -f net8.0 -o /out \
+    && test -f /out/RvtIO.Cli.dll
 
 FROM mcr.microsoft.com/dotnet/runtime:8.0-noble AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -109,11 +89,6 @@ RUN apt-get update -y \
 COPY packages/fileimport-service/requirements.txt /speckle-server/
 RUN pip install --break-system-packages --disable-pip-version-check --no-cache-dir --requirement /speckle-server/requirements.txt
 
-# rvt, built from source in rvt-build-stage above
-COPY --from=rvt-build-stage /wheels /tmp/rvt-wheels
-RUN pip install --break-system-packages --disable-pip-version-check --no-cache-dir /tmp/rvt-wheels/*.whl \
-    && rm -rf /tmp/rvt-wheels
-
 # Consume the ARG from the global scope
 ARG NODE_ENV
 ENV NODE_ENV=${NODE_ENV}
@@ -123,6 +98,10 @@ ARG PYTHON_BINARY_PATH=/usr/bin/python3
 ENV PYTHON_BINARY_PATH=${PYTHON_BINARY_PATH}
 ARG DOTNET_BINARY_PATH=/usr/bin/dotnet
 ENV DOTNET_BINARY_PATH=${DOTNET_BINARY_PATH}
+
+# RvtIO, published in rvtio-build-stage above; run by src/rvt/import_file.py
+COPY --link --from=rvtio-build-stage /out packages/fileimport-service/src/rvt/rvtio
+ENV RVTIO_DLL_PATH='/speckle-server/packages/fileimport-service/src/rvt/rvtio/RvtIO.Cli.dll'
 
 COPY --link --from=dotnet-build-stage /app/output packages/fileimport-service/src/ifc-dotnet
 ENV IFC_DOTNET_DLL_PATH='/speckle-server/packages/fileimport-service/src/ifc-dotnet/ifc-converter.dll'

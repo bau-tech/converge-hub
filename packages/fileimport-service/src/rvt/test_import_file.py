@@ -1,6 +1,7 @@
 import importlib.util
-import sys
-import types
+import json
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,227 +17,111 @@ assert spec and spec.loader
 spec.loader.exec_module(module)
 
 
-class DummyRevitFile:
-    def read_adocument(self):
-        return {
-            'entry_offset': 42,
-            'version': 2024,
-            'fields': [
-                {'name': 'Category', 'kind': 'string', 'value': 'Walls'},
-                {'name': 'Level', 'kind': 'int', 'value': 2},
-            ],
-        }
+def completed(returncode=0, stdout='', stderr=''):
+    return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
 
 
-class DummySchemaRevitFile:
-    def schema_json(self):
-        return '{"classes":[{"name":"Wall","fields":[{"name":"Id","cpp_type":"int"},{"name":"Level","cpp_type":"int"}],"tag":1,"offset":10},{"name":"Column","fields":[{"name":"TopLevel","cpp_type":"int"}],"tag":2,"offset":20}],"cpp_types":["int"],"skipped_records":0}'
+INFO = {'status': 'ok', 'fileName': 'Tower.rvt', 'revitVersion': '2025', 'username\x00': 'x'}
+REPORT = {
+    'status': 'complete',
+    'elements': {'inTable': 10, 'decoded': 10},
+    'export': {
+        'exported': 4,
+        'considered': 10,
+        'exportedFraction': 0.4,
+        'geometry': {'exact': 4},
+        'skippedByClass': [{'class': 'OST_Sheets', 'reason': 'x', 'count': 6, 'examples': [1]}],
+    },
+}
 
 
-class DummyIfcRevitFile:
-    def write_ifc(self):
-        return 'ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCWALL();ENDSEC;END-ISO-10303-21;'
+class ReadFileInfoTests(unittest.TestCase):
+    def test_parses_the_json_document(self):
+        with mock.patch.object(module, '_run_rvtio', return_value=completed(stdout=json.dumps(INFO))) as run:
+            info = module.read_file_info('/tmp/file')
+        self.assertEqual(info['revitVersion'], '2025')
+        self.assertEqual(run.call_args.args[0][:2], ['info', '/tmp/file'])
+        self.assertIn('--redact', run.call_args.args[0])
+
+    def test_a_folder_style_list_takes_its_first_row(self):
+        with mock.patch.object(module, '_run_rvtio', return_value=completed(stdout=json.dumps([INFO]))):
+            self.assertEqual(module.read_file_info('/tmp/file')['fileName'], 'Tower.rvt')
+
+    def test_unreadable_file_raises(self):
+        bad = json.dumps({'status': 'error', 'error': 'not a Revit file'})
+        with mock.patch.object(module, '_run_rvtio', return_value=completed(stdout=bad)):
+            with self.assertRaises(module.RvtioError):
+                module.read_file_info('/tmp/file')
+
+    def test_nonzero_exit_raises(self):
+        with mock.patch.object(module, '_run_rvtio', return_value=completed(2, stderr='cut file')):
+            with self.assertRaisesRegex(module.RvtioError, 'cut file'):
+                module.read_file_info('/tmp/file')
 
 
-class DummySummaryRevitFile:
-    def schema_summary(self):
-        return '{"classCount": 2, "classes": ["Wall", "Column"]}'
+class WriteIfcTests(unittest.TestCase):
+    def test_returns_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ifc, report = Path(tmp, 'm.ifc'), Path(tmp, 'r.json')
+
+            def fake(args):
+                ifc.write_text('ISO-10303-21;')
+                report.write_text(json.dumps(REPORT))
+                return completed()
+
+            with mock.patch.object(module, '_run_rvtio', side_effect=fake) as run:
+                result = module.write_ifc('/tmp/file', str(ifc), str(report))
+        self.assertEqual(result['status'], 'complete')
+        args = run.call_args.args[0]
+        self.assertIn('--allow-partial', args)
+        self.assertEqual(args[args.index('--ifc-schema') + 1], 'ifc4')
+
+    def test_failed_run_raises_with_its_message(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(module, '_run_rvtio', return_value=completed(4, stderr='decoder failed')):
+                with self.assertRaisesRegex(module.RvtioError, 'decoder failed'):
+                    module.write_ifc('/tmp/file', str(Path(tmp, 'm.ifc')), str(Path(tmp, 'r.json')))
+
+    def test_missing_rvtio_is_an_error(self):
+        with mock.patch.object(module, 'RVTIO_DLL', Path('/does/not/exist.dll')):
+            with self.assertRaises(module.RvtioError):
+                module._run_rvtio(['info', 'x'])
 
 
-class DummyBasicInfoRevitFile:
-    def basic_file_info_json(self):
-        return '{"title":"SampleProject","units":"m"}'
+class ObjectTests(unittest.TestCase):
+    def test_report_summary_drops_example_ids(self):
+        summary = module._report_summary(REPORT)
+        self.assertEqual(summary['exportedElements'], 4)
+        self.assertEqual(summary['skippedByClass'], [{'class': 'OST_Sheets', 'reason': 'x', 'count': 6}])
 
-    def part_atom_json(self):
-        return '{"partAtomTitle":"SamplePart"}'
+    def test_file_info_object_carries_info_and_report(self):
+        obj = module._file_info_object('/tmp/Tower.rvt', INFO, REPORT)
+        self.assertIsInstance(obj, DataObject)
+        self.assertEqual(obj.name, 'Tower.rvt')
+        self.assertEqual(obj.properties['importer'], 'RvtIO')
+        self.assertEqual(obj.properties['export']['status'], 'complete')
+        self.assertNotIn('username\x00', obj.properties['fileInfo'])
 
-
-class DummyRawMetadataRevitFile:
-    def basic_file_info_json(self):
-        return 'not-json-data'
-
-    def part_atom_json(self):
-        return 'not-json-part-atom'
-
-
-class DummyStreamRevitFile:
-    def stream_names(self):
-        return ['Formats/Latest', 'ProjectInfo']
-
-    def missing_required_streams(self):
-        return ['Global/Latest']
+    def test_metadata_fallback_is_a_collection_with_the_file_object(self):
+        root = module.convert_rvt_metadata('/tmp/Tower.rvt', INFO)
+        self.assertIsInstance(root, Collection)
+        self.assertEqual(root.name, 'Tower.rvt')
+        self.assertEqual(len(root.elements), 1)
+        self.assertNotIn('export', root.elements[0].properties)
 
 
-class DummyStreamContentRevitFile(DummyStreamRevitFile):
-    def read_stream(self, name):
-        return '{"stream": "' + name + '", "status": "ok", "payload": {"version": 2024, "bytes": "hello"}}'
-
-
-class ImportFileDocumentCollectionTests(unittest.TestCase):
-    def test_document_collections_uses_supported_read_document_api(self):
-        result = module._document_collections(DummyRevitFile())
-
-        self.assertEqual(result.name, 'Document')
-        self.assertGreater(len(result.elements), 0)
-        self.assertEqual(result.elements[0].name, 'ADocument')
-
-    def test_schema_collections_uses_supported_schema_json_api(self):
-        result = module._schema_collections(DummySchemaRevitFile())
-
-        self.assertEqual(result.name, 'Schema')
-        self.assertGreater(len(result.elements), 0)
-        self.assertEqual(result.elements[0].name, 'Wall')
-        self.assertEqual(result.elements[0].properties['fieldCount'], 2)
-
-    def test_ifc_export_uses_supported_write_ifc_api(self):
-        result = module._ifc_export(DummyIfcRevitFile())
-
-        self.assertEqual(result.name, 'IFC Export')
-        self.assertIn('IFCWALL', result.properties['ifcStep'])
-        self.assertEqual(result.properties['truncated'], False)
-
-    def test_stream_collections_use_supported_stream_api(self):
-        result = module._stream_collections(DummyStreamRevitFile())
-
-        self.assertEqual(result.name, 'Streams')
-        self.assertEqual(result.elements[0].name, 'Stream Summary')
-        self.assertEqual(result.elements[0].properties['missingRequiredStreamCount'], 1)
-        self.assertEqual(result.elements[1].name, 'Formats/Latest')
-        self.assertEqual(result.elements[1].properties['missingRequired'], False)
-
-    def test_stream_content_collections_use_supported_read_stream_api(self):
-        result = module._stream_content_collections(DummyStreamContentRevitFile())
-
-        self.assertEqual(result.name, 'Stream Content')
-        self.assertGreater(len(result.elements), 0)
-        self.assertEqual(result.elements[0].name, 'Formats/Latest')
-        self.assertEqual(result.elements[0].properties['streamName'], 'Formats/Latest')
-        self.assertEqual(result.elements[0].properties['contentType'], 'structured')
-        self.assertEqual(result.elements[0].properties['content']['payload']['bytes'], 'hello')
-
-    def test_schema_summary_collections_use_supported_schema_summary_api(self):
-        result = module._schema_summary_collections(DummySummaryRevitFile())
-
-        self.assertEqual(result.name, 'Schema Summary')
-        self.assertGreater(len(result.elements), 0)
-        self.assertEqual(result.elements[0].name, 'SchemaSummary')
-        self.assertEqual(result.elements[0].properties['classCount'], 2)
-
-    def test_basic_file_and_part_atom_collections_are_structured(self):
-        basic_info = module._basic_file_info_collection(DummyBasicInfoRevitFile())
-        part_atom = module._part_atom_collection(DummyBasicInfoRevitFile())
-
-        self.assertEqual(basic_info.name, 'Basic File Info')
-        self.assertEqual(part_atom.name, 'Part Atom')
-        self.assertEqual(basic_info.elements[0].properties['title'], 'SampleProject')
-        self.assertEqual(part_atom.elements[0].properties['partAtomTitle'], 'SamplePart')
-
-    def test_non_json_metadata_is_preserved_without_crashing(self):
-        basic_info = module._basic_file_info_collection(DummyRawMetadataRevitFile())
-        part_atom = module._part_atom_collection(DummyRawMetadataRevitFile())
-
-        self.assertEqual(basic_info.name, 'Basic File Info')
-        self.assertEqual(part_atom.name, 'Part Atom')
-        self.assertEqual(basic_info.elements[0].properties['value'], 'not-json-data')
-        self.assertEqual(part_atom.elements[0].properties['value'], 'not-json-part-atom')
-
-
-class DummyGeometryRevitFile:
-    version = 2025
-    build = '20240119_1515(x64)'
-    guid = 'abc'
-    original_path = 'E:\\Projects\\Tower.rvt'
-
-    def __init__(self, total):
-        self.total = total
-        self.ifc_written = False
-
-    def element_counts(self):
-        return {'total': self.total, 'by_class': {'Wall': self.total}}
-
-    def basic_file_info_json(self):
-        return '{"title":"Tower"}'
-
-    def write_ifc(self):
-        self.ifc_written = True
-        return 'ISO-10303-21;HEADER;ENDSEC;DATA;#1=IFCWALL();ENDSEC;END-ISO-10303-21;'
-
-
-def fake_speckleifc(converted_root, seen_ifc):
-    """Stand-in speckleifc modules: records the IFC text it was handed."""
-    processing = types.ModuleType('speckleifc.ifc_geometry_processing')
-    importer = types.ModuleType('speckleifc.importer')
-
-    def open_ifc(path):
-        seen_ifc.append(Path(path).read_text(encoding='utf-8'))
-        return 'ifc-file'
-
-    class ImportJob:
-        def __init__(self, ifc_file, progress):
-            assert ifc_file == 'ifc-file'
-            assert not progress.should_report_progress()
-
-        def convert(self):
-            return converted_root
-
-    processing.open_ifc = open_ifc
-    importer.ImportJob = ImportJob
-    return {
-        'speckleifc': types.ModuleType('speckleifc'),
-        'speckleifc.ifc_geometry_processing': processing,
-        'speckleifc.importer': importer,
-    }
-
-
-class ImportFileGeometryTests(unittest.TestCase):
-    def test_no_decoded_elements_falls_back_to_metadata(self):
-        revit_file = DummyGeometryRevitFile(total=0)
-
-        self.assertIsNone(module.convert_rvt_geometry('Tower.rvt', revit_file))
-        self.assertFalse(revit_file.ifc_written)
-
-    def test_missing_speckleifc_falls_back_to_metadata(self):
-        with mock.patch.dict(sys.modules, {'speckleifc': None}):
-            result = module.convert_rvt_geometry('Tower.rvt', DummyGeometryRevitFile(3))
-
-        self.assertIsNone(result)
-
-    def test_decoded_elements_are_converted_through_speckleifc(self):
-        root = Collection(name='E:\\Projects\\Tower.rvt', elements=[])
-        seen_ifc = []
-        with mock.patch.dict(sys.modules, fake_speckleifc(root, seen_ifc)):
-            result = module.convert_rvt_geometry('Tower.rvt', DummyGeometryRevitFile(3))
-
-        self.assertIs(result, root)
-        self.assertEqual(len(seen_ifc), 1)
-        self.assertIn('IFCWALL', seen_ifc[0])
-        # Original author-machine path trimmed to the file name
-        self.assertEqual(result.name, 'Tower.rvt')
-        file_info = result.elements[-1]
-        self.assertEqual(file_info.speckle_type.split(':')[-1], 'Objects.Data.RevitFile')
-        self.assertEqual(file_info.properties['decodedElementCount'], 3)
-        self.assertEqual(file_info.properties['basicFileInfo'], {'title': 'Tower'})
-
-
-class NulStrippingTests(unittest.TestCase):
-    # Postgres jsonb rejects U+0000, which fails the whole upload
-    def test_json_safe_value_drops_nul(self):
-        self.assertEqual(
-            module._json_safe_value({'a\x00b': ['x\x00y', b'p\x00q']}),
-            {'ab': ['xy', 'pq']},
-        )
-
-    def test_strip_nul_in_tree_cleans_nested_objects(self):
-        child = DataObject(
-            name='wall\x00', properties={'k\x00': 'v\x00', 'n': [1, 'a\x00']}, displayValue=[]
-        )
-        root = Collection(name='root\x00', elements=[child])
-
-        module._strip_nul_in_tree(root)
-
-        self.assertEqual(root.name, 'root')
-        self.assertEqual(child.name, 'wall')
-        self.assertEqual(child.properties, {'k': 'v', 'n': [1, 'a']})
+class ImportFallbackTests(unittest.TestCase):
+    def test_geometry_failure_falls_back_to_metadata(self):
+        sent = {}
+        with mock.patch.object(module, 'read_file_info', return_value=INFO), \
+             mock.patch.object(module, 'convert_rvt_geometry', side_effect=module.RvtioError('boom')), \
+             mock.patch.object(module, 'SpeckleClient') as client_cls, \
+             mock.patch.object(module, 'ServerTransport'), \
+             mock.patch.dict('os.environ', {'USER_TOKEN': 't'}), \
+             mock.patch.object(module.operations, 'send', side_effect=lambda base, **kw: sent.setdefault('base', base) and 'oid'):
+            client_cls.return_value.model.get.return_value.id = 'model-id'
+            module.import_rvt('/tmp/file', 'p', 'm', 'uploads', '')
+        self.assertIsInstance(sent['base'], Collection)
 
 
 if __name__ == '__main__':
